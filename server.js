@@ -6481,6 +6481,21 @@ async function ensureCanonicalPersistenceSchema(env){
     db.prepare(`CREATE TABLE IF NOT EXISTS naval_berth_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, site_id INTEGER NOT NULL, fleet_id TEXT NOT NULL UNIQUE, username TEXT NOT NULL, server INTEGER NOT NULL, created_at INTEGER NOT NULL)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_naval_berth_queue_site ON naval_berth_queue(site_id,server,created_at,id)`)
   ]);
+    // v331 hotfix: logistics tables/columns must be migrated on the canonical
+    // live fetch path. The legacy ensureSchema() is not called by production
+    // requests, so adding target_launcher_id there alone leaves older D1
+    // databases failing /logistics/state and delivery processing.
+    await db.prepare(`CREATE TABLE IF NOT EXISTS logistics_trucks (server INTEGER NOT NULL, username TEXT NOT NULL, truck_no INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'idle', movement_id INTEGER, updated_at INTEGER NOT NULL, PRIMARY KEY(server,username,truck_no))`).run();
+    await db.prepare(`CREATE TABLE IF NOT EXISTS logistics_transfers (id INTEGER PRIMARY KEY AUTOINCREMENT, server INTEGER NOT NULL, username TEXT NOT NULL, truck_no INTEGER NOT NULL, source_site_id INTEGER NOT NULL, target_site_id INTEGER NOT NULL, model TEXT NOT NULL, quantity INTEGER NOT NULL, distance_km REAL NOT NULL, duration_ms INTEGER NOT NULL, started_at INTEGER NOT NULL, eta INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'moving', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`).run();
+    await addColumnIfMissing(db,'logistics_transfers','target_launcher_id','TEXT');
+    await addColumnIfMissing(db,'logistics_transfers','request_id','TEXT');
+    const logisticsCols331=await tableColumns(db,'logistics_transfers');
+    if(!logisticsCols331.has('target_launcher_id'))throw new Error('افزودن ستون logistics_transfers.target_launcher_id در D1 تأیید نشد.');
+    if(!logisticsCols331.has('request_id'))throw new Error('افزودن ستون logistics_transfers.request_id در D1 تأیید نشد.');
+    await addColumnIfMissing(db,'defense_launchers','defense_system_count','INTEGER NOT NULL DEFAULT 0');
+    const launcherCols331=await tableColumns(db,'defense_launchers');
+    if(!launcherCols331.has('defense_system_count'))throw new Error('افزودن ستون defense_launchers.defense_system_count در D1 تأیید نشد.');
+    await db.prepare("UPDATE defense_launchers SET defense_system_count=quantity WHERE COALESCE(defense_model,'unassigned')<>'unassigned' AND COALESCE(defense_system_count,0)=0").run().catch(()=>{});
     await addColumnIfMissing(db,'game_sites','game_type','TEXT');
     await addColumnIfMissing(db,'game_sites','payload_json','TEXT');
     await addColumnIfMissing(db,'naval_loadouts','fuel','REAL DEFAULT 0');
